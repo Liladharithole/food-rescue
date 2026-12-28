@@ -125,8 +125,8 @@ class FoodRescueAccessibilityService : AccessibilityService() {
 
         val metrics = resources.displayMetrics
         val x = metrics.widthPixels * 0.5f
-        val startY = metrics.heightPixels * 0.38f
-        val endY = metrics.heightPixels * 0.82f
+        val startY = metrics.heightPixels * 0.35f
+        val endY = metrics.heightPixels * 0.85f
 
         val swipePath = Path().apply {
             moveTo(x, startY)
@@ -134,7 +134,7 @@ class FoodRescueAccessibilityService : AccessibilityService() {
         }
 
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(swipePath, 0L, 500L))
+            .addStroke(GestureDescription.StrokeDescription(swipePath, 0L, 350L))
             .build()
 
         val dispatched = dispatchGesture(
