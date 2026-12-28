@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Food Rescue Watcher</string>
+    <string name="accessibility_service_label">Food Rescue Watcher</string>
+    <string name="accessibility_service_description">Watches Zomato for Food Rescue pop-ups on screen and triggers an instant local alarm or push webhook.</string>
+</resources>
