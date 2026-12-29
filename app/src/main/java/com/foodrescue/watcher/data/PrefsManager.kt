@@ -46,6 +46,10 @@ class PrefsManager(context: Context) {
         get() = prefs.getInt(KEY_AUTO_REFRESH_INTERVAL, DEFAULT_REFRESH_SECONDS)
         set(value) = prefs.edit().putInt(KEY_AUTO_REFRESH_INTERVAL, value.coerceAtLeast(5)).apply()
 
+    var ocrFallbackEnabled: Boolean
+        get() = prefs.getBoolean(KEY_OCR_FALLBACK, true)
+        set(value) = prefs.edit().putBoolean(KEY_OCR_FALLBACK, value).apply()
+
     fun parsedKeywords(): List<String> =
         keywordsCsv.split(",")
             .map { it.trim().lowercase() }
@@ -68,6 +72,7 @@ class PrefsManager(context: Context) {
         private const val KEY_WEBHOOK_URL = "webhook_url"
         private const val KEY_AUTO_REFRESH = "auto_refresh_enabled"
         private const val KEY_AUTO_REFRESH_INTERVAL = "auto_refresh_interval_seconds"
+        private const val KEY_OCR_FALLBACK = "ocr_fallback_enabled"
 
         private const val LEGACY_DEFAULT_KEYWORDS =
             "an order was just cancelled, reduce food wastage, claim at just, food rescue, rescue order"

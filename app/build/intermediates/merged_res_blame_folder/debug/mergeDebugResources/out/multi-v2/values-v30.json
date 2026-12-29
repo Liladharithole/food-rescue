@@ -1,7 +1,7 @@
 {
     "logs": [
         {
-            "outputFile": "com.foodrescue.watcher.app-mergeDebugResources-42:/values-v30/values-v30.xml",
+            "outputFile": "com.foodrescue.watcher.app-mergeDebugResources-50:/values-v30/values-v30.xml",
             "map": [
                 {
                     "source": "/Users/liladhar/.gradle/caches/9.3.0/transforms/e98007c0a12e429348c90f5d280d5e03/transformed/material3-release/res/values-v30/values-v30.xml",

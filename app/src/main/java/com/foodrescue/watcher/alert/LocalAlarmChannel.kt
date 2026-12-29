@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.foodrescue.watcher.model.DealAlert
 import com.foodrescue.watcher.ui.MainActivity
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Delivers a high-priority local notification with alarm audio and vibration.
@@ -55,12 +56,12 @@ class LocalAlarmChannel : AlertChannel {
             .build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, notification)
+        manager.notify(nextNotificationId.getAndIncrement(), notification)
     }
 
     companion object {
         private const val CHANNEL_ID = "food_rescue_alarm_channel"
-        private const val NOTIFICATION_ID = 1001
+        private val nextNotificationId = AtomicInteger(1001)
 
         fun ensureChannel(context: Context) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

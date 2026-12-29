@@ -3,10 +3,13 @@ package com.foodrescue.watcher.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.SharedPreferences
+import android.graphics.Bitmap
 import android.graphics.Path
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.foodrescue.watcher.alert.AlertDispatcher
@@ -16,16 +19,23 @@ import com.foodrescue.watcher.data.DealHistoryStore
 import com.foodrescue.watcher.data.PrefsManager
 import com.foodrescue.watcher.detector.DealDetector
 import com.foodrescue.watcher.detector.ZomatoFoodRescueDetector
+import com.foodrescue.watcher.model.DealAlert
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
 /**
  * Thin AccessibilityService shell that delegates detection to DealDetectors
- * and fans out alerts via AlertDispatcher.
+ * (with throttled ML Kit OCR fallback for image-based text) and fans out alerts via AlertDispatcher.
  */
 class FoodRescueAccessibilityService : AccessibilityService() {
 
     private lateinit var prefs: PrefsManager
     private lateinit var historyStore: DealHistoryStore
     private lateinit var dispatcher: AlertDispatcher
+    private val textRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
 
     private val detectors: List<DealDetector> = listOf(
         ZomatoFoodRescueDetector()
@@ -34,6 +44,8 @@ class FoodRescueAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastAlertTimestampMs = 0L
     private var lastAlertSignature = ""
+    private var lastOcrTimestampMs = 0L
+    private var ocrInFlight = false
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         scheduleRefreshLoop()
@@ -81,17 +93,14 @@ class FoodRescueAccessibilityService : AccessibilityService() {
         val collectedTexts = mutableListOf<String>()
         collectVisibleTexts(root, collectedTexts, maxNodes = 200)
 
-        val alert = detector.detect(collectedTexts, keywords, prefs.maxPriceInr) ?: return
+        val alert = detector.detect(collectedTexts, keywords, prefs.maxPriceInr)
+        if (alert != null) {
+            emitIfNotDuplicate(alert)
+            return
+        }
 
-        val now = System.currentTimeMillis()
-        val cooldownMs = prefs.cooldownSeconds * 1000L
-        val isDuplicate = alert.signature == lastAlertSignature && (now - lastAlertTimestampMs) < cooldownMs
-
-        if (!isDuplicate) {
-            lastAlertTimestampMs = now
-            lastAlertSignature = alert.signature
-            historyStore.record(alert)
-            dispatcher.dispatch(this, alert)
+        if (prefs.ocrFallbackEnabled) {
+            maybeRunOcrFallback(detector, keywords, prefs.maxPriceInr)
         }
     }
 
@@ -105,7 +114,83 @@ class FoodRescueAccessibilityService : AccessibilityService() {
         if (::prefs.isInitialized) {
             prefs.unregisterChangeListener(prefsListener)
         }
+        textRecognizer.close()
         super.onDestroy()
+    }
+
+    private fun emitIfNotDuplicate(alert: DealAlert) {
+        val now = System.currentTimeMillis()
+        val cooldownMs = prefs.cooldownSeconds * 1000L
+        val isDuplicate = alert.signature == lastAlertSignature && (now - lastAlertTimestampMs) < cooldownMs
+
+        if (!isDuplicate) {
+            lastAlertTimestampMs = now
+            lastAlertSignature = alert.signature
+            historyStore.record(alert)
+            dispatcher.dispatch(this, alert)
+        }
+    }
+
+    private fun maybeRunOcrFallback(
+        detector: DealDetector,
+        keywords: List<String>,
+        maxPriceInr: Int
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val now = System.currentTimeMillis()
+        if (ocrInFlight || (now - lastOcrTimestampMs) < OCR_THROTTLE_MS) return
+
+        ocrInFlight = true
+        lastOcrTimestampMs = now
+
+        takeScreenshot(
+            Display.DEFAULT_DISPLAY,
+            mainExecutor,
+            object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    val hardwareBitmap = Bitmap.wrapHardwareBuffer(
+                        screenshot.hardwareBuffer,
+                        screenshot.colorSpace
+                    )
+                    screenshot.hardwareBuffer.close()
+
+                    if (hardwareBitmap == null) {
+                        ocrInFlight = false
+                        return
+                    }
+
+                    val softwareBitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    hardwareBitmap.recycle()
+
+                    if (softwareBitmap == null) {
+                        ocrInFlight = false
+                        return
+                    }
+
+                    val inputImage = InputImage.fromBitmap(softwareBitmap, 0)
+                    textRecognizer.process(inputImage)
+                        .addOnSuccessListener { visionText ->
+                            val lines = visionText.textBlocks
+                                .flatMap { block -> block.lines }
+                                .map { it.text.trim() }
+                                .filter { it.isNotEmpty() }
+
+                            val ocrAlert = detector.detect(lines, keywords, maxPriceInr)
+                            if (ocrAlert != null) {
+                                emitIfNotDuplicate(ocrAlert)
+                            }
+                        }
+                        .addOnCompleteListener {
+                            softwareBitmap.recycle()
+                            ocrInFlight = false
+                        }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    ocrInFlight = false
+                }
+            }
+        )
     }
 
     private fun scheduleRefreshLoop() {
@@ -178,6 +263,7 @@ class FoodRescueAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "FoodRescueRefresh"
+        private const val OCR_THROTTLE_MS = 4000L
 
         @Volatile
         var isServiceRunning: Boolean = false
